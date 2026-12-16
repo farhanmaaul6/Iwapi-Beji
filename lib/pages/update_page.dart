@@ -1,169 +1,58 @@
-import 'package:cloud_firestore/cloud_firestore.dart';
-import 'package:flutter/material.dart';
-import 'package:iwapi_beji/components/model.dart';
+import 'dart:typed_data';
 
-class UpdatePage extends StatefulWidget {
+import 'package:cloud_firestore/cloud_firestore.dart';
+import 'package:firebase_storage/firebase_storage.dart';
+import 'package:flutter/material.dart';
+import 'package:iwapi_beji/components/app_theme.dart';
+import 'package:iwapi_beji/components/model.dart';
+import 'package:iwapi_beji/components/pengurus_form.dart';
+
+class UpdatePage extends StatelessWidget {
+  const UpdatePage({super.key, required this.pengurus});
+
   final Pengurus pengurus;
 
-  const UpdatePage({Key? key, required this.pengurus}) : super(key: key);
-
-  @override
-  State<UpdatePage> createState() => _UpdatePageState();
-}
-
-class _UpdatePageState extends State<UpdatePage> {
-  TextEditingController updateNama = TextEditingController();
-  TextEditingController updateAlamat = TextEditingController();
-  TextEditingController updatenoHp = TextEditingController();
-  TextEditingController updateJenisUsaha = TextEditingController();
-  TextEditingController updateperizinan = TextEditingController();
-
-  @override
-  void initState() {
-    super.initState();
-    // Set the text field controllers with the provided data for editing
-    updateNama.text = widget.pengurus.nama;
-    updateAlamat.text = widget.pengurus.alamat;
-    updatenoHp.text = widget.pengurus.noHp.toString();
-    updateJenisUsaha.text = widget.pengurus.jenisUsaha;
-    updateperizinan.text = widget.pengurus.perizinan;
-  }
-
-  Future<void> updatePengurus(Pengurus pengurus) async {
+  Future<void> _updatePengurus(
+    Pengurus updated,
+    Uint8List? imageBytes,
+    bool removeExistingPhoto,
+  ) async {
     final docPengurus =
-        FirebaseFirestore.instance.collection('iwapi').doc(pengurus.id);
-    final json = pengurus.toJson();
-    if (pengurus.noHp != null) {
-      json['noHp'] = int.parse(pengurus.noHp!);
+        FirebaseFirestore.instance.collection('iwapi').doc(updated.id);
+
+    String? fotoUrl = removeExistingPhoto ? '' : updated.fotoUrl;
+    if (imageBytes != null) {
+      fotoUrl = await uploadPengurusPhoto(updated.id, imageBytes);
+    } else if (removeExistingPhoto &&
+        updated.fotoUrl != null &&
+        updated.fotoUrl!.isNotEmpty) {
+      try {
+        await FirebaseStorage.instance.refFromURL(updated.fotoUrl!).delete();
+      } catch (_) {}
     }
 
     await docPengurus.update({
-      'nama': pengurus.nama,
-      'alamat': pengurus.alamat,
-      'noHp': pengurus.noHp,
-      'jenisUsaha': pengurus.jenisUsaha,
-      'perizinan': pengurus.perizinan,
+      'nama': updated.nama,
+      'alamat': updated.alamat,
+      'noHp': updated.noHp,
+      'jenisUsaha': updated.jenisUsaha,
+      'perizinan': updated.perizinan,
+      'fotoUrl': fotoUrl ?? '',
     });
-  }
-
-  void showUpdateConfirmation() {
-    showDialog(
-      context: context,
-      builder: (BuildContext context) {
-        return AlertDialog(
-          title: const Text('Sukses'),
-          content: const Text('Data pengurus telah diperbarui.'),
-          actions: <Widget>[
-            TextButton(
-              child: const Text('OK'),
-              onPressed: () {
-                Navigator.of(context).pop();
-                Navigator.of(context).pushReplacementNamed('/Navbarpageadmin');
-              },
-            ),
-          ],
-        );
-      },
-    );
   }
 
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      body: ListView(
-        padding: EdgeInsets.all(16),
-        children: <Widget>[
-          SizedBox(
-            height: 20,
-          ),
-          Text(
-            'Ubah Anggota',
-            style: TextStyle(
-              fontSize: 28,
-              fontWeight: FontWeight.bold,
-              color: Colors.black,
-            ),
-          ),
-          SizedBox(
-            height: 40,
-          ),
-          TextFormField(
-            controller: updateNama,
-            decoration: InputDecoration(
-              labelText: 'Nama',
-              prefixIcon: Icon(Icons.person),
-              border: OutlineInputBorder(),
-            ),
-          ),
-          SizedBox(
-            height: 20,
-          ),
-          TextField(
-            controller: updateAlamat,
-            decoration: InputDecoration(
-              labelText: 'Alamat',
-              prefixIcon: Icon(Icons.home),
-              border: OutlineInputBorder(),
-            ),
-          ),
-          SizedBox(
-            height: 30,
-          ),
-          TextField(
-            controller: updatenoHp,
-            decoration: InputDecoration(
-              labelText: 'No.Hp',
-              prefixIcon: Icon(Icons.phone),
-              border: OutlineInputBorder(),
-            ),
-          ),
-          SizedBox(
-            height: 30,
-          ),
-          TextField(
-            controller: updateJenisUsaha,
-            decoration: InputDecoration(
-              labelText: 'Jenis Usaha',
-              prefixIcon: Icon(Icons.business_outlined),
-              border: OutlineInputBorder(),
-            ),
-          ),
-          SizedBox(
-            height: 30,
-          ),
-          TextField(
-            controller: updateperizinan,
-            decoration: InputDecoration(
-              labelText: 'Perizinan',
-              prefixIcon: Icon(Icons.home_repair_service_sharp),
-              border: OutlineInputBorder(),
-            ),
-          ),
-          SizedBox(
-            height: 30,
-          ),
-          ElevatedButton(
-            onPressed: () {
-              final pengurus = Pengurus(
-                  id: widget.pengurus.id,
-                  nama: updateNama.text,
-                  alamat: updateAlamat.text,
-                  noHp: updatenoHp.text,
-                  jenisUsaha: updateJenisUsaha.text,
-                  perizinan: updateperizinan.text);
-
-              updatePengurus(pengurus);
-              showUpdateConfirmation();
-            },
-            child: SizedBox(
-              width: double.infinity,
-              height: 50,
-              child: Center(
-                child: Text('Ubah Data Anggota'),
-              ),
-            ),
-          ),
-        ],
+      backgroundColor: AppTheme.surfaceBg,
+      body: PengurusFormBody(
+        title: 'Ubah Data Anggota',
+        subtitle: 'Perbarui foto, informasi pengurus, atau legalitas usaha.',
+        submitLabel: 'Simpan Perubahan',
+        successMessage: 'Data pengurus berhasil diperbarui.',
+        initialPengurus: pengurus,
+        showBackButton: true,
+        onSubmit: _updatePengurus,
       ),
     );
   }

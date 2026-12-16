@@ -1,11 +1,10 @@
 import 'package:curved_navigation_bar/curved_navigation_bar.dart';
 import 'package:flutter/material.dart';
-import 'package:flutter/src/widgets/framework.dart';
-import 'package:flutter/src/widgets/placeholder.dart';
+import 'package:iwapi_beji/components/app_theme.dart';
+import 'package:iwapi_beji/pages/Home_Page/home_pageAdmin.dart';
 import 'package:iwapi_beji/pages/Iwapi/IwapiAdmin.dart';
 import 'package:iwapi_beji/pages/Profile/profile_pageAdmin.dart';
 import 'package:iwapi_beji/pages/add_page.dart';
-import 'package:iwapi_beji/pages/Home_Page/home_pageAdmin.dart';
 
 class NavbarPageAdmin extends StatefulWidget {
   const NavbarPageAdmin({super.key});
@@ -16,56 +15,37 @@ class NavbarPageAdmin extends StatefulWidget {
 
 class _NavbarPageAdminState extends State<NavbarPageAdmin> {
   int _selectedIndex = 0;
-  static const TextStyle optionStyle =
-      TextStyle(fontSize: 30, fontWeight: FontWeight.bold);
-  static List<Widget> _widgetOptions = <Widget>[
+
+  static const List<Widget> _pages = <Widget>[
     HomePageAdmin(),
     AddPage(),
     IwapiAdmin(),
     ProfilePageAdmin(),
   ];
 
-  void _onItemTapped(int index) {
-    setState(() {
-      _selectedIndex = index;
-    });
-  }
-
   @override
   Widget build(BuildContext context) {
-    var size = MediaQuery.of(context).size;
     return Scaffold(
-      body: Container(
-        color: Colors.grey.shade200,
-        child: Center(
-          child: _widgetOptions.elementAt(_selectedIndex),
-        ),
+      backgroundColor: AppTheme.surfaceBg,
+      body: IndexedStack(
+        index: _selectedIndex,
+        children: _pages,
       ),
-      backgroundColor: Colors.grey.shade200,
       bottomNavigationBar: CurvedNavigationBar(
-        backgroundColor: Colors.grey.shade200,
-        color: Colors.blue.shade300,
-        animationDuration: Duration(milliseconds: 300),
+        index: _selectedIndex,
+        height: 62,
+        backgroundColor: AppTheme.surfaceBg,
+        color: AppTheme.primaryBlue,
+        buttonBackgroundColor: AppTheme.deepBlue,
+        animationDuration: const Duration(milliseconds: 300),
         onTap: (index) {
-          _onItemTapped(index);
+          setState(() => _selectedIndex = index);
         },
-        items: [
-          Icon(
-            Icons.home,
-            color: Colors.white,
-          ),
-          Icon(
-            Icons.add_circle_outline_rounded,
-            color: Colors.white,
-          ),
-          Icon(
-            Icons.menu_book_rounded,
-            color: Colors.white,
-          ),
-          Icon(
-            Icons.person,
-            color: Colors.white,
-          ),
+        items: const [
+          Icon(Icons.home_rounded, color: Colors.white, size: 26),
+          Icon(Icons.person_add_alt_1_rounded, color: Colors.white, size: 26),
+          Icon(Icons.menu_book_rounded, color: Colors.white, size: 26),
+          Icon(Icons.person_rounded, color: Colors.white, size: 26),
         ],
       ),
     );

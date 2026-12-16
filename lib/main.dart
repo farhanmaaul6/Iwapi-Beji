@@ -35,7 +35,7 @@ class MyApp extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return MaterialApp(
-      title: 'IWAPI BEJI',
+      title: 'Iwapi Ranting Beji',
       debugShowCheckedModeBanner: false,
       theme: ThemeData(
         primarySwatch: Colors.blue,
@@ -59,6 +59,7 @@ class MyApp extends StatelessWidget {
                 jenisUsaha: jenisUsaha,
                 perizinan: perizinan)),
         '/tentangpageuser': (context) => TentangPageUser(),
+        '/tentangpageadmin': (context) => TentangPageAdmin(),
         '/profilepageadmin': (context) => ProfilePageAdmin(),
         '/profilepageuser': (context) => ProfilePageUser(),
       },

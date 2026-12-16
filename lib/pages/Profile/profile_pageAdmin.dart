@@ -1,132 +1,475 @@
+import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:flutter/material.dart';
+import 'package:google_fonts/google_fonts.dart';
+import 'package:iwapi_beji/components/app_theme.dart';
+import 'package:iwapi_beji/components/model.dart';
+import 'package:iwapi_beji/pages/Profile/edit_profile_admin_page.dart';
+import 'package:iwapi_beji/pages/Tentang_Page/tentang_pageAdmin.dart';
 
 class ProfilePageAdmin extends StatefulWidget {
-  const ProfilePageAdmin({Key? key}) : super(key: key);
+  const ProfilePageAdmin({super.key});
 
   @override
   State<ProfilePageAdmin> createState() => _ProfilePageAdminState();
 }
 
 class _ProfilePageAdminState extends State<ProfilePageAdmin> {
-  final currentUser = FirebaseAuth.instance.currentUser!;
+  Stream<DocumentSnapshot<Map<String, dynamic>>> _profileStream() {
+    return FirebaseFirestore.instance
+        .collection('admin_profile')
+        .doc('iwapi_beji')
+        .snapshots();
+  }
 
-  void signUserOut() {
-    FirebaseAuth.instance.signOut();
+  void _openEditProfile(AdminProfile profile) {
+    Navigator.push(
+      context,
+      MaterialPageRoute(
+        builder: (context) => EditProfileAdminPage(profile: profile),
+      ),
+    );
+  }
+
+  Future<void> _confirmLogout() async {
+    final shouldLogout = await showDialog<bool>(
+      context: context,
+      builder: (dialogContext) {
+        return AlertDialog(
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(20),
+          ),
+          icon: Container(
+            padding: const EdgeInsets.all(12),
+            decoration: const BoxDecoration(
+              color: Color(0xFFFEE2E2),
+              shape: BoxShape.circle,
+            ),
+            child: const Icon(
+              Icons.logout_rounded,
+              color: Color(0xFFDC2626),
+              size: 26,
+            ),
+          ),
+          title: Text(
+            'Keluar dari Akun?',
+            style: GoogleFonts.poppins(fontWeight: FontWeight.w700),
+          ),
+          content: Text(
+            'Anda perlu masuk kembali untuk mengelola data anggota IWAPI.',
+            textAlign: TextAlign.center,
+            style: GoogleFonts.lato(
+              fontSize: 15,
+              color: AppTheme.textSecondary,
+            ),
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.of(dialogContext).pop(false),
+              child: Text(
+                'Batal',
+                style: GoogleFonts.poppins(
+                  color: AppTheme.textSecondary,
+                  fontWeight: FontWeight.w600,
+                ),
+              ),
+            ),
+            ElevatedButton(
+              onPressed: () => Navigator.of(dialogContext).pop(true),
+              style: ElevatedButton.styleFrom(
+                backgroundColor: const Color(0xFFDC2626),
+                foregroundColor: Colors.white,
+                elevation: 0,
+                shape: RoundedRectangleBorder(
+                  borderRadius: BorderRadius.circular(12),
+                ),
+              ),
+              child: Text(
+                'Keluar',
+                style: GoogleFonts.poppins(fontWeight: FontWeight.w600),
+              ),
+            ),
+          ],
+        );
+      },
+    );
+
+    if (shouldLogout != true) return;
+    await FirebaseAuth.instance.signOut();
+    if (!mounted) return;
+    Navigator.pushNamedAndRemoveUntil(
+      context,
+      '/loginpage',
+      (route) => false,
+    );
   }
 
   @override
   Widget build(BuildContext context) {
-    return MaterialApp(
-      debugShowCheckedModeBanner: false,
-      home: Scaffold(
-        backgroundColor: Colors.grey.shade200,
-        body: Column(
-          children: [
-            Padding(
-              padding: const EdgeInsets.all(16.0),
-              child: Padding(
-                padding: const EdgeInsets.only(
-                  top: 16,
-                  bottom: 8,
-                  left: 16,
-                  right: 16,
-                ),
-                child: Column(
-                  mainAxisAlignment: MainAxisAlignment.center,
-                  children: [
-                    Text(
-                      'Profile Page',
-                      style: TextStyle(
-                        fontSize: 28,
-                        fontWeight: FontWeight.bold,
-                        color: Colors.black,
+    final authEmail = FirebaseAuth.instance.currentUser?.email ?? '-';
+
+    return Container(
+      color: AppTheme.surfaceBg,
+      child: SafeArea(
+        child: Center(
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(maxWidth: 640),
+            child: StreamBuilder<DocumentSnapshot<Map<String, dynamic>>>(
+              stream: _profileStream(),
+              builder: (context, snapshot) {
+                final profile = AdminProfile.fromJson(
+                  snapshot.data?.data(),
+                  fallbackEmail: authEmail,
+                );
+
+                return SingleChildScrollView(
+                  physics: const BouncingScrollPhysics(),
+                  padding: const EdgeInsets.fromLTRB(16, 12, 16, 28),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      _buildProfileHeader(profile),
+                      const SizedBox(height: 16),
+                      _buildInfoCard(profile),
+                      const SizedBox(height: 16),
+                      _buildMenuCard(profile),
+                    ],
+                  ),
+                );
+              },
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _buildProfileHeader(AdminProfile profile) {
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 24),
+      decoration: BoxDecoration(
+        gradient: const LinearGradient(
+          begin: Alignment.topLeft,
+          end: Alignment.bottomRight,
+          colors: [AppTheme.primaryBlue, AppTheme.deepBlue],
+        ),
+        borderRadius: BorderRadius.circular(24),
+        boxShadow: [
+          BoxShadow(
+            color: AppTheme.primaryBlue.withValues(alpha: 0.25),
+            blurRadius: 20,
+            offset: const Offset(0, 10),
+          ),
+        ],
+      ),
+      child: Column(
+        children: [
+          Align(
+            alignment: Alignment.topRight,
+            child: Material(
+              color: Colors.white.withValues(alpha: 0.20),
+              borderRadius: BorderRadius.circular(20),
+              child: InkWell(
+                onTap: () => _openEditProfile(profile),
+                borderRadius: BorderRadius.circular(20),
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 12,
+                    vertical: 6,
+                  ),
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      const Icon(
+                        Icons.edit_outlined,
+                        color: Colors.white,
+                        size: 15,
                       ),
-                    ),
-                    SizedBox(height: 16.0),
-                    Row(
-                      mainAxisAlignment: MainAxisAlignment.center,
-                      children: [
-                        CircleAvatar(
-                          radius: 60.0,
-                          backgroundImage:
-                              AssetImage('assets/images/logo_iwapi.png'),
+                      const SizedBox(width: 6),
+                      Text(
+                        'Edit Profil',
+                        style: GoogleFonts.poppins(
+                          fontSize: 12,
+                          fontWeight: FontWeight.w600,
+                          color: Colors.white,
                         ),
-                      ],
-                    ),
-                    SizedBox(height: 16.0),
-                    Row(
-                      mainAxisAlignment: MainAxisAlignment.center,
-                      children: [
-                        Text(
-                          'IWAPI',
-                          style: TextStyle(
-                            fontSize: 24,
-                            fontWeight: FontWeight.bold,
-                          ),
-                        ),
-                      ],
-                    ),
-                    SizedBox(height: 8.0),
-                    Row(
-                      mainAxisAlignment: MainAxisAlignment.center,
-                      children: [
-                        Text(
-                          'Ranting Beji',
-                          style: TextStyle(
-                            fontSize: 18,
-                            color: Colors.grey,
-                          ),
-                        ),
-                      ],
-                    ),
-                    SizedBox(height: 16.0),
-                    Divider(),
-                    ListTile(
-                      leading: Icon(Icons.email),
-                      title: Text(
-                        currentUser.email!,
-                        textAlign: TextAlign.left,
                       ),
-                    ),
-                    ListTile(
-                      leading: Icon(Icons.location_on),
-                      title: Text('Beji, Kota Depok, Jawa Barat'),
-                    ),
-                    Column(
-                      children: [
-                        ListTile(
-                          leading: Icon(Icons.phone),
-                          title: Text('087880624699'),
-                        ),
-                        ListTile(
-                          leading: Icon(Icons.assignment_ind),
-                          title: Text('Tentang Aplikasi'),
-                          onTap: () {
-                            Navigator.pushReplacementNamed(
-                                context, '/tentangpageadmin');
-                          },
-                        ),
-                        ListTile(
-                          leading: Icon(Icons.logout),
-                          title: Text('Logout'),
-                          onTap: () {
-                            signUserOut();
-                            Navigator.pushNamedAndRemoveUntil(
-                              context,
-                              '/loginpage',
-                              (route) => false,
-                            );
-                          },
-                        ),
-                      ],
-                    ),
-                  ],
+                    ],
+                  ),
                 ),
               ),
             ),
-          ],
+          ),
+          Container(
+            padding: const EdgeInsets.all(6),
+            decoration: BoxDecoration(
+              shape: BoxShape.circle,
+              color: Colors.white,
+              boxShadow: [
+                BoxShadow(
+                  color: Colors.black.withValues(alpha: 0.12),
+                  blurRadius: 16,
+                  offset: const Offset(0, 6),
+                ),
+              ],
+            ),
+            child: const CircleAvatar(
+              radius: 46,
+              backgroundColor: Colors.white,
+              backgroundImage: AssetImage('assets/images/logo_iwapi.png'),
+            ),
+          ),
+          const SizedBox(height: 14),
+          Text(
+            profile.nama,
+            textAlign: TextAlign.center,
+            style: GoogleFonts.poppins(
+              fontSize: 22,
+              fontWeight: FontWeight.w700,
+              color: Colors.white,
+            ),
+          ),
+          const SizedBox(height: 6),
+          Container(
+            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
+            decoration: BoxDecoration(
+              color: Colors.white.withValues(alpha: 0.18),
+              borderRadius: BorderRadius.circular(20),
+            ),
+            child: Text(
+              'Admin • ${profile.ranting}',
+              style: GoogleFonts.poppins(
+                fontSize: 12.5,
+                fontWeight: FontWeight.w600,
+                color: Colors.white,
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildInfoCard(AdminProfile profile) {
+    return Container(
+      padding: const EdgeInsets.all(18),
+      decoration: AppTheme.cardDecoration(),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(
+            'Informasi Akun & Sekretariat',
+            style: GoogleFonts.poppins(
+              fontSize: 15,
+              fontWeight: FontWeight.w700,
+              color: AppTheme.textPrimary,
+            ),
+          ),
+          const SizedBox(height: 14),
+          _buildInfoTile(
+            icon: Icons.email_outlined,
+            label: 'Email Kontak',
+            value: profile.email,
+          ),
+          const Divider(height: 22, color: AppTheme.borderLight),
+          _buildInfoTile(
+            icon: Icons.location_on_outlined,
+            label: 'Alamat',
+            value: profile.alamat,
+          ),
+          const Divider(height: 22, color: AppTheme.borderLight),
+          _buildInfoTile(
+            icon: Icons.phone_outlined,
+            label: 'Telepon',
+            value: profile.telepon,
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildInfoTile({
+    required IconData icon,
+    required String label,
+    required String value,
+  }) {
+    return Row(
+      children: [
+        Container(
+          padding: const EdgeInsets.all(9),
+          decoration: BoxDecoration(
+            color: AppTheme.primaryBlue.withValues(alpha: 0.10),
+            borderRadius: BorderRadius.circular(10),
+          ),
+          child: Icon(icon, size: 19, color: AppTheme.primaryBlue),
         ),
+        const SizedBox(width: 12),
+        Expanded(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(
+                label,
+                style: GoogleFonts.lato(
+                  fontSize: 12,
+                  color: AppTheme.textSecondary,
+                ),
+              ),
+              const SizedBox(height: 2),
+              Text(
+                value,
+                style: GoogleFonts.poppins(
+                  fontSize: 14,
+                  fontWeight: FontWeight.w600,
+                  color: AppTheme.textPrimary,
+                ),
+              ),
+            ],
+          ),
+        ),
+      ],
+    );
+  }
+
+  Widget _buildMenuCard(AdminProfile profile) {
+    return Container(
+      decoration: AppTheme.cardDecoration(),
+      child: Column(
+        children: [
+          ListTile(
+            contentPadding: const EdgeInsets.symmetric(
+              horizontal: 18,
+              vertical: 6,
+            ),
+            leading: Container(
+              padding: const EdgeInsets.all(9),
+              decoration: BoxDecoration(
+                color: AppTheme.primaryBlue.withValues(alpha: 0.10),
+                borderRadius: BorderRadius.circular(10),
+              ),
+              child: const Icon(
+                Icons.manage_accounts_outlined,
+                color: AppTheme.primaryBlue,
+                size: 20,
+              ),
+            ),
+            title: Text(
+              'Edit Profil Admin',
+              style: GoogleFonts.poppins(
+                fontSize: 14.5,
+                fontWeight: FontWeight.w600,
+                color: AppTheme.textPrimary,
+              ),
+            ),
+            subtitle: Text(
+              'Perbarui nama, ranting, email, alamat, dan telepon',
+              style: GoogleFonts.lato(
+                fontSize: 12.5,
+                color: AppTheme.textSecondary,
+              ),
+            ),
+            trailing: const Icon(
+              Icons.chevron_right_rounded,
+              color: AppTheme.textSecondary,
+            ),
+            onTap: () => _openEditProfile(profile),
+          ),
+          const Divider(
+            height: 1,
+            indent: 18,
+            endIndent: 18,
+            color: AppTheme.borderLight,
+          ),
+          ListTile(
+            contentPadding: const EdgeInsets.symmetric(
+              horizontal: 18,
+              vertical: 6,
+            ),
+            leading: Container(
+              padding: const EdgeInsets.all(9),
+              decoration: BoxDecoration(
+                color: AppTheme.primaryBlue.withValues(alpha: 0.10),
+                borderRadius: BorderRadius.circular(10),
+              ),
+              child: const Icon(
+                Icons.info_outline_rounded,
+                color: AppTheme.primaryBlue,
+                size: 20,
+              ),
+            ),
+            title: Text(
+              'Tentang Aplikasi',
+              style: GoogleFonts.poppins(
+                fontSize: 14.5,
+                fontWeight: FontWeight.w600,
+                color: AppTheme.textPrimary,
+              ),
+            ),
+            subtitle: Text(
+              'Informasi aplikasi & pengembang',
+              style: GoogleFonts.lato(
+                fontSize: 12.5,
+                color: AppTheme.textSecondary,
+              ),
+            ),
+            trailing: const Icon(
+              Icons.chevron_right_rounded,
+              color: AppTheme.textSecondary,
+            ),
+            onTap: () {
+              Navigator.push(
+                context,
+                MaterialPageRoute(
+                  builder: (context) => const TentangPageAdmin(),
+                ),
+              );
+            },
+          ),
+          const Divider(
+            height: 1,
+            indent: 18,
+            endIndent: 18,
+            color: AppTheme.borderLight,
+          ),
+          ListTile(
+            contentPadding: const EdgeInsets.symmetric(
+              horizontal: 18,
+              vertical: 6,
+            ),
+            leading: Container(
+              padding: const EdgeInsets.all(9),
+              decoration: BoxDecoration(
+                color: const Color(0xFFFEE2E2),
+                borderRadius: BorderRadius.circular(10),
+              ),
+              child: const Icon(
+                Icons.logout_rounded,
+                color: Color(0xFFDC2626),
+                size: 20,
+              ),
+            ),
+            title: Text(
+              'Keluar',
+              style: GoogleFonts.poppins(
+                fontSize: 14.5,
+                fontWeight: FontWeight.w600,
+                color: const Color(0xFFDC2626),
+              ),
+            ),
+            subtitle: Text(
+              'Akhiri sesi admin saat ini',
+              style: GoogleFonts.lato(
+                fontSize: 12.5,
+                color: AppTheme.textSecondary,
+              ),
+            ),
+            trailing: const Icon(
+              Icons.chevron_right_rounded,
+              color: Color(0xFFDC2626),
+            ),
+            onTap: _confirmLogout,
+          ),
+        ],
       ),
     );
   }
