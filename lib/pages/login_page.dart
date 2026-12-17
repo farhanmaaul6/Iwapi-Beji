@@ -1,7 +1,9 @@
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:flutter/material.dart';
 import 'package:google_fonts/google_fonts.dart';
+import 'package:iwapi_beji/components/app_theme.dart';
 import 'package:iwapi_beji/components/auth_redirect.dart';
+import 'package:iwapi_beji/components/phone_utils.dart';
 import 'package:iwapi_beji/pages/register_page.dart';
 
 class LoginPage extends StatefulWidget {
@@ -12,7 +14,7 @@ class LoginPage extends StatefulWidget {
 }
 
 class _LoginPageState extends State<LoginPage> {
-  static const Color _primaryBlue = Color(0xFF1E88E5);
+  static const Color _primaryBlue = AppTheme.primaryBlue;
 
   GlobalKey<FormState>? _formKey;
   TextEditingController? _emailController;
@@ -46,13 +48,60 @@ class _LoginPageState extends State<LoginPage> {
     });
 
     try {
-      final credential = await FirebaseAuth.instance.signInWithEmailAndPassword(
-        email: _resolvedEmailController.text.trim(),
-        password: _resolvedPasswordController.text,
-      );
+      final identifier = _resolvedEmailController.text.trim();
+      final candidates = await resolveAuthEmailCandidates(identifier);
+      if (candidates.isEmpty) {
+        if (!mounted) return;
+        setState(() {
+          _errorMessage =
+              'Nomor HP belum terdaftar. Silakan daftar terlebih dahulu atau login dengan email.';
+        });
+        return;
+      }
+
+      UserCredential? credential;
+      FirebaseAuthException? lastAuthError;
+      for (final candidateEmail in candidates) {
+        try {
+          credential =
+              await FirebaseAuth.instance.signInWithEmailAndPassword(
+            email: candidateEmail,
+            password: _resolvedPasswordController.text,
+          );
+          break;
+        } on FirebaseAuthException catch (e) {
+          lastAuthError = e;
+          final canRetryNext = e.code == 'user-not-found' ||
+              e.code == 'invalid-credential' ||
+              e.code == 'wrong-password';
+          if (!canRetryNext) rethrow;
+        }
+      }
+
+      if (credential == null) {
+        throw lastAuthError ??
+            FirebaseAuthException(code: 'invalid-credential');
+      }
+
+      final signedInUser = credential.user;
+      if (signedInUser != null && signedInUser.email != adminEmail) {
+        final rejection = await validateIdentifierAgainstUserProfile(
+          uid: signedInUser.uid,
+          authEmail: signedInUser.email ?? '',
+          identifier: identifier,
+        );
+        if (rejection != null) {
+          await FirebaseAuth.instance.signOut();
+          if (!mounted) return;
+          setState(() {
+            _errorMessage = rejection;
+          });
+          return;
+        }
+      }
       if (!mounted) return;
 
-      final destination = homePageForUser(credential.user);
+      final destination = homePageForUser(signedInUser);
       if (destination == null) {
         setState(() {
           _errorMessage = 'Gagal memuat data akun. Silakan coba lagi.';
@@ -70,6 +119,12 @@ class _LoginPageState extends State<LoginPage> {
       setState(() {
         _errorMessage = _mapAuthError(e.code);
       });
+    } on FirebaseException catch (e) {
+      if (!mounted) return;
+      setState(() {
+        _errorMessage =
+            'Gagal mengakses data akun (${e.code}). Periksa koneksi atau Firestore Rules.';
+      });
     } catch (_) {
       if (!mounted) return;
       setState(() {
@@ -82,6 +137,364 @@ class _LoginPageState extends State<LoginPage> {
     }
   }
 
+  Future<void> _showForgotPasswordDialog() async {
+    final phoneFormKey = GlobalKey<FormState>();
+    final passFormKey = GlobalKey<FormState>();
+    final initialText = _resolvedEmailController.text.trim();
+    final phoneController = TextEditingController(
+      text: initialText.contains('@') ? '' : initialText,
+    );
+    final newPassController = TextEditingController();
+    final confirmPassController = TextEditingController();
+
+    PhoneResetTarget? matchedTarget;
+    bool isProcessing = false;
+    bool obscureNew = true;
+    bool obscureConfirm = true;
+    String? dialogError;
+
+    await showDialog<void>(
+      context: context,
+      barrierDismissible: false,
+      builder: (dialogContext) {
+        return StatefulBuilder(
+          builder: (context, setDialogState) {
+            Future<void> checkPhone() async {
+              if (!(phoneFormKey.currentState?.validate() ?? false)) return;
+              setDialogState(() {
+                isProcessing = true;
+                dialogError = null;
+              });
+
+              try {
+                final found =
+                    await lookupAccountForPhoneReset(phoneController.text.trim());
+                if (found == null) {
+                  setDialogState(() {
+                    dialogError =
+                        'Nomor HP belum terdaftar. Pastikan nomor sesuai data anggota.';
+                    isProcessing = false;
+                  });
+                  return;
+                }
+                if (found.isAdmin) {
+                  await FirebaseAuth.instance.sendPasswordResetEmail(
+                    email: adminEmail,
+                  );
+                  if (!dialogContext.mounted) return;
+                  Navigator.of(dialogContext).pop();
+                  if (!mounted) return;
+                  ScaffoldMessenger.of(this.context).showSnackBar(
+                    const SnackBar(
+                      content: Text(
+                        'Akun Admin: link reset password dikirim ke email $adminEmail.',
+                      ),
+                      backgroundColor: Color(0xFF16A34A),
+                    ),
+                  );
+                  return;
+                }
+
+                setDialogState(() {
+                  matchedTarget = found;
+                  isProcessing = false;
+                });
+              } on FirebaseAuthException catch (e) {
+                setDialogState(() {
+                  dialogError = _mapResetError(e.code);
+                  isProcessing = false;
+                });
+              } catch (e) {
+                setDialogState(() {
+                  dialogError = 'Gagal memeriksa nomor HP: $e';
+                  isProcessing = false;
+                });
+              }
+            }
+
+            Future<void> saveNewPassword() async {
+              final target = matchedTarget;
+              if (target == null) return;
+              if (!(passFormKey.currentState?.validate() ?? false)) return;
+
+              setDialogState(() {
+                isProcessing = true;
+                dialogError = null;
+              });
+
+              try {
+                await resetPasswordByPhoneDirect(
+                  target: target,
+                  newPassword: newPassController.text,
+                );
+                if (!dialogContext.mounted) return;
+                Navigator.of(dialogContext).pop();
+                if (!mounted) return;
+                _resolvedEmailController.text = target.telepon;
+                _resolvedPasswordController.clear();
+                ScaffoldMessenger.of(this.context).showSnackBar(
+                  const SnackBar(
+                    content: Text(
+                      'Password berhasil diperbarui! Silakan login dengan No HP dan password baru Anda.',
+                    ),
+                    backgroundColor: Color(0xFF16A34A),
+                  ),
+                );
+              } on FirebaseAuthException catch (e) {
+                setDialogState(() {
+                  dialogError = _mapResetError(e.code);
+                  isProcessing = false;
+                });
+              } catch (e) {
+                setDialogState(() {
+                  dialogError = 'Gagal mengganti password: $e';
+                  isProcessing = false;
+                });
+              }
+            }
+
+            final target = matchedTarget;
+            return AlertDialog(
+              shape: RoundedRectangleBorder(
+                borderRadius: BorderRadius.circular(20),
+              ),
+              title: Text(
+                target == null ? 'Reset Password' : 'Buat Password Baru',
+                style: GoogleFonts.poppins(fontWeight: FontWeight.w700),
+              ),
+              content: SingleChildScrollView(
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    if (dialogError != null) ...[
+                      Container(
+                        padding: const EdgeInsets.all(10),
+                        decoration: BoxDecoration(
+                          color: const Color(0xFFFEF2F2),
+                          borderRadius: BorderRadius.circular(10),
+                          border: Border.all(color: const Color(0xFFFECACA)),
+                        ),
+                        child: Text(
+                          dialogError!,
+                          style: GoogleFonts.lato(
+                            fontSize: 13,
+                            fontWeight: FontWeight.w600,
+                            color: const Color(0xFFB91C1C),
+                          ),
+                        ),
+                      ),
+                      const SizedBox(height: 12),
+                    ],
+                    if (target == null)
+                      Form(
+                        key: phoneFormKey,
+                        child: Column(
+                          mainAxisSize: MainAxisSize.min,
+                          crossAxisAlignment: CrossAxisAlignment.stretch,
+                          children: [
+                            Text(
+                              'Masukkan nomor HP yang terdaftar untuk langsung mengganti password baru.',
+                              style: GoogleFonts.lato(
+                                fontSize: 14,
+                                color: AppTheme.textSecondary,
+                              ),
+                            ),
+                            const SizedBox(height: 14),
+                            TextFormField(
+                              controller: phoneController,
+                              enabled: !isProcessing,
+                              keyboardType: TextInputType.phone,
+                              textInputAction: TextInputAction.done,
+                              onFieldSubmitted: (_) => checkPhone(),
+                              decoration: AppTheme.inputDecoration(
+                                hintText: 'Contoh: 081234567890',
+                                prefixIcon: Icons.phone_outlined,
+                              ),
+                              validator: (value) {
+                                final text = value?.trim() ?? '';
+                                if (text.isEmpty) {
+                                  return 'Nomor HP wajib diisi';
+                                }
+                                if (!isValidPhoneNumber(text)) {
+                                  return 'Format nomor HP tidak valid';
+                                }
+                                return null;
+                              },
+                            ),
+                          ],
+                        ),
+                      )
+                    else
+                      Form(
+                        key: passFormKey,
+                        child: Column(
+                          mainAxisSize: MainAxisSize.min,
+                          crossAxisAlignment: CrossAxisAlignment.stretch,
+                          children: [
+                            Container(
+                              padding: const EdgeInsets.all(10),
+                              decoration: BoxDecoration(
+                                color: const Color(0xFFF0FDF4),
+                                borderRadius: BorderRadius.circular(10),
+                                border: Border.all(
+                                  color: const Color(0xFFBBF7D0),
+                                ),
+                              ),
+                              child: Row(
+                                children: [
+                                  const Icon(
+                                    Icons.verified_user_outlined,
+                                    size: 18,
+                                    color: Color(0xFF16A34A),
+                                  ),
+                                  const SizedBox(width: 8),
+                                  Expanded(
+                                    child: Text(
+                                      '${target.nama} • ${target.telepon}',
+                                      style: GoogleFonts.poppins(
+                                        fontSize: 12.5,
+                                        fontWeight: FontWeight.w600,
+                                        color: const Color(0xFF15803D),
+                                      ),
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ),
+                            const SizedBox(height: 14),
+                            TextFormField(
+                              controller: newPassController,
+                              enabled: !isProcessing,
+                              obscureText: obscureNew,
+                              textInputAction: TextInputAction.next,
+                              decoration: AppTheme.inputDecoration(
+                                labelText: 'Password Baru',
+                                hintText: 'Minimal 6 karakter',
+                                prefixIcon: Icons.lock_outline_rounded,
+                                suffixIcon: IconButton(
+                                  onPressed: () => setDialogState(
+                                    () => obscureNew = !obscureNew,
+                                  ),
+                                  icon: Icon(
+                                    obscureNew
+                                        ? Icons.visibility_outlined
+                                        : Icons.visibility_off_outlined,
+                                    size: 19,
+                                  ),
+                                ),
+                              ),
+                              validator: (v) {
+                                if (v == null || v.isEmpty) {
+                                  return 'Password baru wajib diisi';
+                                }
+                                if (v.length < 6) {
+                                  return 'Password minimal 6 karakter';
+                                }
+                                return null;
+                              },
+                            ),
+                            const SizedBox(height: 12),
+                            TextFormField(
+                              controller: confirmPassController,
+                              enabled: !isProcessing,
+                              obscureText: obscureConfirm,
+                              textInputAction: TextInputAction.done,
+                              onFieldSubmitted: (_) => saveNewPassword(),
+                              decoration: AppTheme.inputDecoration(
+                                labelText: 'Konfirmasi Password Baru',
+                                hintText: 'Ulangi password baru',
+                                prefixIcon: Icons.lock_reset_rounded,
+                                suffixIcon: IconButton(
+                                  onPressed: () => setDialogState(
+                                    () => obscureConfirm = !obscureConfirm,
+                                  ),
+                                  icon: Icon(
+                                    obscureConfirm
+                                        ? Icons.visibility_outlined
+                                        : Icons.visibility_off_outlined,
+                                    size: 19,
+                                  ),
+                                ),
+                              ),
+                              validator: (v) {
+                                if (v == null || v.isEmpty) {
+                                  return 'Konfirmasi password wajib diisi';
+                                }
+                                if (v != newPassController.text) {
+                                  return 'Password tidak sama';
+                                }
+                                return null;
+                              },
+                            ),
+                          ],
+                        ),
+                      ),
+                  ],
+                ),
+              ),
+              actions: [
+                if (target != null)
+                  TextButton(
+                    onPressed: isProcessing
+                        ? null
+                        : () => setDialogState(() {
+                              matchedTarget = null;
+                              dialogError = null;
+                              newPassController.clear();
+                              confirmPassController.clear();
+                            }),
+                    child: Text(
+                      'Ganti No HP',
+                      style: GoogleFonts.poppins(
+                        color: AppTheme.textSecondary,
+                        fontWeight: FontWeight.w600,
+                      ),
+                    ),
+                  ),
+                TextButton(
+                  onPressed: isProcessing
+                      ? null
+                      : () => Navigator.of(dialogContext).pop(),
+                  child: Text(
+                    'Batal',
+                    style: GoogleFonts.poppins(
+                      color: AppTheme.textSecondary,
+                      fontWeight: FontWeight.w600,
+                    ),
+                  ),
+                ),
+                ElevatedButton(
+                  onPressed: isProcessing
+                      ? null
+                      : (target == null ? checkPhone : saveNewPassword),
+                  style: ElevatedButton.styleFrom(
+                    backgroundColor: _primaryBlue,
+                    foregroundColor: Colors.white,
+                    elevation: 0,
+                    shape: RoundedRectangleBorder(
+                      borderRadius: BorderRadius.circular(12),
+                    ),
+                  ),
+                  child: Text(
+                    isProcessing
+                        ? 'Memproses...'
+                        : (target == null ? 'Lanjut' : 'Simpan Password'),
+                    style: GoogleFonts.poppins(fontWeight: FontWeight.w600),
+                  ),
+                ),
+              ],
+            );
+          },
+        );
+      },
+    );
+
+    phoneController.dispose();
+    newPassController.dispose();
+    confirmPassController.dispose();
+  }
+
   String _mapAuthError(String code) {
     switch (code) {
       case 'invalid-email':
@@ -91,13 +504,26 @@ class _LoginPageState extends State<LoginPage> {
       case 'user-not-found':
       case 'wrong-password':
       case 'invalid-credential':
-        return 'Email atau password salah.';
+        return 'Email/nomor HP atau password salah.';
       case 'too-many-requests':
         return 'Terlalu banyak percobaan masuk. Coba lagi beberapa saat.';
       case 'network-request-failed':
         return 'Koneksi internet bermasalah. Periksa jaringan Anda.';
       default:
         return 'Gagal masuk ($code). Periksa kembali data Anda.';
+    }
+  }
+
+  String _mapResetError(String code) {
+    switch (code) {
+      case 'invalid-email':
+        return 'Format email tidak valid.';
+      case 'user-not-found':
+        return 'Email tidak terdaftar.';
+      case 'network-request-failed':
+        return 'Koneksi internet bermasalah.';
+      default:
+        return 'Gagal mengirim reset password ($code).';
     }
   }
 
@@ -213,7 +639,7 @@ class _LoginPageState extends State<LoginPage> {
         ),
         const SizedBox(height: 6),
         Text(
-          'Masuk ke akun IWAPI Ranting Beji Anda',
+          'Masuk dengan email atau nomor HP Anda',
           textAlign: TextAlign.center,
           style: GoogleFonts.lato(
             fontSize: 15,
@@ -231,20 +657,7 @@ class _LoginPageState extends State<LoginPage> {
 
     return Container(
       padding: const EdgeInsets.all(24),
-      decoration: BoxDecoration(
-        color: Colors.white,
-        borderRadius: BorderRadius.circular(24),
-        border: Border.all(
-          color: _primaryBlue.withValues(alpha: 0.10),
-        ),
-        boxShadow: [
-          BoxShadow(
-            color: Colors.black.withValues(alpha: 0.05),
-            blurRadius: 24,
-            offset: const Offset(0, 12),
-          ),
-        ],
-      ),
+      decoration: AppTheme.cardDecoration(),
       child: Form(
         key: _resolvedFormKey,
         child: Column(
@@ -284,23 +697,25 @@ class _LoginPageState extends State<LoginPage> {
               ),
               const SizedBox(height: 18),
             ],
-            _buildFieldLabel('Email'),
+            _buildFieldLabel('Email atau Nomor HP'),
             const SizedBox(height: 8),
             TextFormField(
               controller: _resolvedEmailController,
               keyboardType: TextInputType.emailAddress,
               textInputAction: TextInputAction.next,
-              autofillHints: const [AutofillHints.email],
+              autofillHints: const [AutofillHints.username],
               enabled: !isLoading,
-              decoration: _inputDecoration(
-                hintText: 'nama@email.com',
-                prefixIcon: Icons.mail_outline_rounded,
+              decoration: AppTheme.inputDecoration(
+                hintText: 'nama@email.com atau 081234567890',
+                prefixIcon: Icons.person_outline_rounded,
               ),
               validator: (value) {
                 final text = value?.trim() ?? '';
-                if (text.isEmpty) return 'Email wajib diisi';
-                if (!text.contains('@') || !text.contains('.')) {
-                  return 'Format email tidak valid';
+                if (text.isEmpty) return 'Email atau nomor HP wajib diisi';
+                if (text.contains('@')) {
+                  if (!text.contains('.')) return 'Format email tidak valid';
+                } else if (!isValidPhoneNumber(text)) {
+                  return 'Format email atau nomor HP tidak valid';
                 }
                 return null;
               },
@@ -315,7 +730,7 @@ class _LoginPageState extends State<LoginPage> {
               autofillHints: const [AutofillHints.password],
               enabled: !isLoading,
               onFieldSubmitted: (_) => _handleLogin(),
-              decoration: _inputDecoration(
+              decoration: AppTheme.inputDecoration(
                 hintText: 'Masukkan password',
                 prefixIcon: Icons.lock_outline_rounded,
                 suffixIcon: IconButton(
@@ -341,7 +756,27 @@ class _LoginPageState extends State<LoginPage> {
                 return null;
               },
             ),
-            const SizedBox(height: 24),
+            Align(
+              alignment: Alignment.centerRight,
+              child: TextButton(
+                onPressed: isLoading ? null : _showForgotPasswordDialog,
+                style: TextButton.styleFrom(
+                  foregroundColor: _primaryBlue,
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 6,
+                    vertical: 6,
+                  ),
+                ),
+                child: Text(
+                  'Lupa Password?',
+                  style: GoogleFonts.poppins(
+                    fontSize: 13,
+                    fontWeight: FontWeight.w600,
+                  ),
+                ),
+              ),
+            ),
+            const SizedBox(height: 10),
             SizedBox(
               height: 52,
               child: ElevatedButton(
@@ -408,52 +843,6 @@ class _LoginPageState extends State<LoginPage> {
         fontSize: 13,
         fontWeight: FontWeight.w600,
         color: const Color(0xFF334155),
-      ),
-    );
-  }
-
-  InputDecoration _inputDecoration({
-    required String hintText,
-    required IconData prefixIcon,
-    Widget? suffixIcon,
-  }) {
-    return InputDecoration(
-      hintText: hintText,
-      hintStyle: GoogleFonts.lato(
-        color: const Color(0xFF94A3B8),
-        fontSize: 14.5,
-      ),
-      prefixIcon: Icon(
-        prefixIcon,
-        color: const Color(0xFF64748B),
-        size: 20,
-      ),
-      suffixIcon: suffixIcon,
-      filled: true,
-      fillColor: const Color(0xFFF8FAFC),
-      contentPadding: const EdgeInsets.symmetric(
-        horizontal: 16,
-        vertical: 15,
-      ),
-      border: OutlineInputBorder(
-        borderRadius: BorderRadius.circular(14),
-        borderSide: const BorderSide(color: Color(0xFFE2E8F0)),
-      ),
-      enabledBorder: OutlineInputBorder(
-        borderRadius: BorderRadius.circular(14),
-        borderSide: const BorderSide(color: Color(0xFFE2E8F0)),
-      ),
-      focusedBorder: OutlineInputBorder(
-        borderRadius: BorderRadius.circular(14),
-        borderSide: const BorderSide(color: _primaryBlue, width: 1.5),
-      ),
-      errorBorder: OutlineInputBorder(
-        borderRadius: BorderRadius.circular(14),
-        borderSide: const BorderSide(color: Color(0xFFEF4444)),
-      ),
-      focusedErrorBorder: OutlineInputBorder(
-        borderRadius: BorderRadius.circular(14),
-        borderSide: const BorderSide(color: Color(0xFFEF4444), width: 1.5),
       ),
     );
   }

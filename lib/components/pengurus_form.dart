@@ -5,13 +5,17 @@ import 'package:google_fonts/google_fonts.dart';
 import 'package:image_picker/image_picker.dart';
 import 'package:iwapi_beji/components/app_theme.dart';
 import 'package:iwapi_beji/components/model.dart';
+import 'package:iwapi_beji/components/pengurus_photo.dart';
+import 'package:iwapi_beji/components/phone_utils.dart';
+import 'package:iwapi_beji/components/photo_adjust_dialog.dart';
 
-/// Uploads compressed member photo bytes to Firebase Storage and returns its download URL.
-Future<String> uploadPengurusPhoto(String docId, Uint8List imageBytes) async {
-  final ref = FirebaseStorage.instance.ref('anggota_foto/$docId.jpg');
-  final metadata = SettableMetadata(contentType: 'image/jpeg');
-  await ref.putData(imageBytes, metadata);
-  return ref.getDownloadURL();
+/// Uploads compressed member photo bytes to Firebase Storage, or falls back to
+/// an inline data URI in Firestore if Storage is unavailable/unauthorized.
+Future<String> uploadPengurusPhoto(String docId, Uint8List imageBytes) {
+  return uploadImageBytesWithFallback(
+    storagePath: 'anggota_foto/$docId.jpg',
+    imageBytes: imageBytes,
+  );
 }
 
 /// Reusable form page body shared between adding and updating a [Pengurus].
@@ -22,7 +26,9 @@ class PengurusFormBody extends StatefulWidget {
     required this.subtitle,
     required this.submitLabel,
     required this.successMessage,
-    required this.onSubmit,
+    this.onSubmit,
+    this.onSubmitWithAccount,
+    this.enableAccountSection = false,
     this.initialPengurus,
     this.showBackButton = false,
   });
@@ -33,11 +39,20 @@ class PengurusFormBody extends StatefulWidget {
   final String successMessage;
   final Pengurus? initialPengurus;
   final bool showBackButton;
+  final bool enableAccountSection;
   final Future<void> Function(
     Pengurus pengurus,
     Uint8List? imageBytes,
     bool removeExistingPhoto,
-  ) onSubmit;
+  )? onSubmit;
+  final Future<void> Function(
+    Pengurus pengurus,
+    Uint8List? imageBytes,
+    bool removeExistingPhoto, {
+    required bool createAccount,
+    required String email,
+    required String password,
+  })? onSubmitWithAccount;
 
   @override
   State<PengurusFormBody> createState() => _PengurusFormBodyState();
@@ -50,10 +65,13 @@ class _PengurusFormBodyState extends State<PengurusFormBody> {
   TextEditingController? _noHpController;
   TextEditingController? _jenisUsahaController;
   TextEditingController? _perizinanController;
+  TextEditingController? _emailController;
+  TextEditingController? _passwordController;
 
   Uint8List? _selectedImageBytes;
   bool? _removeExistingPhoto = false;
   bool? _isSubmitting = false;
+  bool? _obscurePassword = true;
 
   GlobalKey<FormState> get _resolvedFormKey =>
       _formKey ??= GlobalKey<FormState>();
@@ -80,6 +98,12 @@ class _PengurusFormBodyState extends State<PengurusFormBody> {
         text: widget.initialPengurus?.perizinan ?? '',
       );
 
+  TextEditingController get _resolvedEmailController =>
+      _emailController ??= TextEditingController();
+
+  TextEditingController get _resolvedPasswordController =>
+      _passwordController ??= TextEditingController();
+
   @override
   void initState() {
     super.initState();
@@ -88,6 +112,10 @@ class _PengurusFormBodyState extends State<PengurusFormBody> {
     _resolvedNoHpController;
     _resolvedJenisUsahaController;
     _resolvedPerizinanController;
+    if (widget.enableAccountSection) {
+      _resolvedEmailController;
+      _resolvedPasswordController;
+    }
   }
 
   @override
@@ -97,6 +125,8 @@ class _PengurusFormBodyState extends State<PengurusFormBody> {
     _noHpController?.dispose();
     _jenisUsahaController?.dispose();
     _perizinanController?.dispose();
+    _emailController?.dispose();
+    _passwordController?.dispose();
     super.dispose();
   }
 
@@ -105,15 +135,17 @@ class _PengurusFormBodyState extends State<PengurusFormBody> {
       final picker = ImagePicker();
       final picked = await picker.pickImage(
         source: source,
-        maxWidth: 800,
-        maxHeight: 800,
-        imageQuality: 80,
+        maxWidth: 1024,
+        maxHeight: 1024,
+        imageQuality: 85,
       );
       if (picked == null) return;
-      final bytes = await picked.readAsBytes();
+      final rawBytes = await picked.readAsBytes();
       if (!mounted) return;
+      final adjustedBytes = await showPhotoAdjustDialog(context, rawBytes);
+      if (adjustedBytes == null || !mounted) return;
       setState(() {
-        _selectedImageBytes = bytes;
+        _selectedImageBytes = adjustedBytes;
         _removeExistingPhoto = false;
       });
     } catch (e) {
@@ -198,11 +230,22 @@ class _PengurusFormBodyState extends State<PengurusFormBody> {
         fotoUrl: widget.initialPengurus?.fotoUrl,
       );
 
-      await widget.onSubmit(
-        pengurus,
-        _selectedImageBytes,
-        _removeExistingPhoto ?? false,
-      );
+      if (widget.onSubmitWithAccount != null) {
+        await widget.onSubmitWithAccount!(
+          pengurus,
+          _selectedImageBytes,
+          _removeExistingPhoto ?? false,
+          createAccount: widget.enableAccountSection,
+          email: _resolvedEmailController.text.trim(),
+          password: _resolvedPasswordController.text,
+        );
+      } else if (widget.onSubmit != null) {
+        await widget.onSubmit!(
+          pengurus,
+          _selectedImageBytes,
+          _removeExistingPhoto ?? false,
+        );
+      }
       if (!mounted) return;
       await _showSuccessDialog();
     } on FirebaseException catch (e) {
@@ -402,10 +445,16 @@ class _PengurusFormBodyState extends State<PengurusFormBody> {
                             isSubmitting: isSubmitting,
                             keyboardType: TextInputType.phone,
                             action: TextInputAction.next,
-                            validator: (v) =>
-                                (v == null || v.trim().isEmpty)
-                                    ? 'Nomor HP wajib diisi'
-                                    : null,
+                            validator: (v) {
+                              final text = v?.trim() ?? '';
+                              if (text.isEmpty) {
+                                return 'Nomor HP wajib diisi';
+                              }
+                              if (!isValidPhoneNumber(text)) {
+                                return 'Format nomor HP tidak valid';
+                              }
+                              return null;
+                            },
                           ),
                           const SizedBox(height: 16),
                           _buildField(
@@ -427,13 +476,21 @@ class _PengurusFormBodyState extends State<PengurusFormBody> {
                             icon: Icons.verified_user_outlined,
                             controller: _resolvedPerizinanController,
                             isSubmitting: isSubmitting,
-                            action: TextInputAction.done,
-                            onSubmitted: (_) => _handleSubmit(),
+                            action: widget.enableAccountSection
+                                ? TextInputAction.next
+                                : TextInputAction.done,
+                            onSubmitted: widget.enableAccountSection
+                                ? null
+                                : (_) => _handleSubmit(),
                             validator: (v) =>
                                 (v == null || v.trim().isEmpty)
                                     ? 'Perizinan wajib diisi'
                                     : null,
                           ),
+                          if (widget.enableAccountSection) ...[
+                            const SizedBox(height: 18),
+                            _buildAccountSection(isSubmitting),
+                          ],
                           const SizedBox(height: 24),
                           SizedBox(
                             height: 52,
@@ -536,11 +593,10 @@ class _PengurusFormBodyState extends State<PengurusFormBody> {
                         fit: BoxFit.cover,
                       )
                     : (existingUrl != null && existingUrl.isNotEmpty)
-                        ? Image.network(
-                            existingUrl,
+                        ? PengurusPhotoImage(
+                            fotoUrl: existingUrl,
                             fit: BoxFit.cover,
-                            errorBuilder: (context, error, stackTrace) =>
-                                const Icon(
+                            fallback: const Icon(
                               Icons.person_outline_rounded,
                               size: 32,
                               color: AppTheme.primaryBlue,
@@ -571,7 +627,7 @@ class _PengurusFormBodyState extends State<PengurusFormBody> {
                 Text(
                   hasPhoto
                       ? 'Foto siap ditampilkan di halaman Home'
-                      : 'Opsional • JPG/PNG maksimal 800px',
+                      : 'Opsional • JPG/PNG maksimal 512px',
                   style: GoogleFonts.lato(
                     fontSize: 12.5,
                     color: AppTheme.textSecondary,
@@ -684,6 +740,118 @@ class _PengurusFormBodyState extends State<PengurusFormBody> {
           validator: validator,
         ),
       ],
+    );
+  }
+
+  Widget _buildAccountSection(bool isSubmitting) {
+    final obscure = _obscurePassword ?? true;
+
+    return Container(
+      padding: const EdgeInsets.all(14),
+      decoration: BoxDecoration(
+        color: const Color(0xFFF8FAFC),
+        borderRadius: BorderRadius.circular(16),
+        border: Border.all(color: AppTheme.borderLight),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Row(
+            children: [
+              Container(
+                padding: const EdgeInsets.all(8),
+                decoration: BoxDecoration(
+                  color: AppTheme.primaryBlue.withValues(alpha: 0.12),
+                  borderRadius: BorderRadius.circular(10),
+                ),
+                child: const Icon(
+                  Icons.vpn_key_outlined,
+                  size: 18,
+                  color: AppTheme.primaryBlue,
+                ),
+              ),
+              const SizedBox(width: 10),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      'Akun Login & Password User',
+                      style: GoogleFonts.poppins(
+                        fontSize: 13.5,
+                        fontWeight: FontWeight.w700,
+                        color: AppTheme.textPrimary,
+                      ),
+                    ),
+                    Text(
+                      'Otomatis mendaftarkan user agar bisa login dengan No HP/Email',
+                      style: GoogleFonts.lato(
+                        fontSize: 12,
+                        color: AppTheme.textSecondary,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 14),
+          _buildField(
+            label: 'Email Akun (Opsional)',
+            hint: 'nama@email.com (opsional)',
+            icon: Icons.mail_outline_rounded,
+            controller: _resolvedEmailController,
+            isSubmitting: isSubmitting,
+            keyboardType: TextInputType.emailAddress,
+            action: TextInputAction.next,
+            validator: (v) {
+              final text = v?.trim() ?? '';
+              if (text.isEmpty) return null;
+              if (!text.contains('@') || !text.contains('.')) {
+                return 'Format email tidak valid';
+              }
+              return null;
+            },
+          ),
+          const SizedBox(height: 14),
+          Text(
+            'Password Akun User',
+            style: GoogleFonts.poppins(
+              fontSize: 13,
+              fontWeight: FontWeight.w600,
+              color: const Color(0xFF334155),
+            ),
+          ),
+          const SizedBox(height: 8),
+          TextFormField(
+            controller: _resolvedPasswordController,
+            enabled: !isSubmitting,
+            obscureText: obscure,
+            textInputAction: TextInputAction.done,
+            onFieldSubmitted: (_) => _handleSubmit(),
+            decoration: AppTheme.inputDecoration(
+              hintText: 'Minimal 6 karakter',
+              prefixIcon: Icons.lock_outline_rounded,
+              suffixIcon: IconButton(
+                onPressed: () => setState(() => _obscurePassword = !obscure),
+                icon: Icon(
+                  obscure
+                      ? Icons.visibility_outlined
+                      : Icons.visibility_off_outlined,
+                  size: 20,
+                  color: AppTheme.textSecondary,
+                ),
+              ),
+            ),
+            validator: (v) {
+              final text = v ?? '';
+              if (text.isEmpty) return 'Password akun wajib diisi';
+              if (text.length < 6) return 'Password minimal 6 karakter';
+              return null;
+            },
+          ),
+        ],
+      ),
     );
   }
 }

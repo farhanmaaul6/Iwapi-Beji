@@ -4,6 +4,8 @@ import 'package:flutter/material.dart';
 import 'package:google_fonts/google_fonts.dart';
 import 'package:iwapi_beji/components/app_theme.dart';
 import 'package:iwapi_beji/components/model.dart';
+import 'package:iwapi_beji/components/pengurus_photo.dart';
+import 'package:iwapi_beji/components/phone_utils.dart';
 import 'package:iwapi_beji/pages/Profile/edit_profile_user_page.dart';
 import 'package:iwapi_beji/pages/Tentang_Page/tentang_pageUser.dart';
 
@@ -23,11 +25,14 @@ class _ProfilePageUserState extends State<ProfilePageUser> {
         .snapshots();
   }
 
-  void _openEditProfile(AdminProfile profile) {
+  void _openEditProfile(AdminProfile profile, String? fotoUrl) {
     Navigator.push(
       context,
       MaterialPageRoute(
-        builder: (context) => EditProfileUserPage(profile: profile),
+        builder: (context) => EditProfileUserPage(
+          profile: profile,
+          initialFotoUrl: fotoUrl,
+        ),
       ),
     );
   }
@@ -109,7 +114,11 @@ class _ProfilePageUserState extends State<ProfilePageUser> {
     Map<String, dynamic>? data,
     User? user,
   ) {
-    final authEmail = user?.email ?? '-';
+    final rawAuthEmail = user?.email?.trim() ?? '';
+    final authEmail = (rawAuthEmail.isNotEmpty &&
+            !isSyntheticAuthEmail(rawAuthEmail))
+        ? rawAuthEmail
+        : '-';
     final displayName = user?.displayName?.trim() ?? '';
     final defaultName = displayName.isNotEmpty ? displayName : 'Anggota IWAPI';
 
@@ -124,11 +133,12 @@ class _ProfilePageUserState extends State<ProfilePageUser> {
     }
 
     final parsed = AdminProfile.fromJson(data, fallbackEmail: authEmail);
+    final resolvedEmail = isSyntheticAuthEmail(parsed.email) ? '-' : parsed.email;
     final rawNama = data['nama']?.toString().trim() ?? '';
     return AdminProfile(
       nama: rawNama.isNotEmpty ? rawNama : defaultName,
       ranting: parsed.ranting,
-      email: parsed.email,
+      email: resolvedEmail,
       alamat: parsed.alamat,
       telepon: parsed.telepon,
     );
@@ -148,22 +158,39 @@ class _ProfilePageUserState extends State<ProfilePageUser> {
             child: StreamBuilder<DocumentSnapshot<Map<String, dynamic>>>(
               stream: stream,
               builder: (context, snapshot) {
-                final profile =
-                    _resolveUserProfile(snapshot.data?.data(), currentUser);
+                final data = snapshot.data?.data();
+                final profile = _resolveUserProfile(data, currentUser);
+                final fotoUrl = data?['fotoUrl']?.toString().trim() ?? '';
 
-                return SingleChildScrollView(
-                  physics: const BouncingScrollPhysics(),
-                  padding: const EdgeInsets.fromLTRB(16, 12, 16, 28),
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.stretch,
-                    children: [
-                      _buildProfileHeader(profile),
-                      const SizedBox(height: 16),
-                      _buildInfoCard(profile),
-                      const SizedBox(height: 16),
-                      _buildMenuCard(profile),
-                    ],
-                  ),
+                return StreamBuilder<DocumentSnapshot<Map<String, dynamic>>>(
+                  stream: (currentUser == null || currentUser.uid.isEmpty)
+                      ? null
+                      : FirebaseFirestore.instance
+                          .collection('iwapi')
+                          .doc(currentUser.uid)
+                          .snapshots(),
+                  builder: (context, memberSnap) {
+                    final memberFoto =
+                        memberSnap.data?.data()?['fotoUrl']?.toString().trim() ??
+                            '';
+                    final effectiveFoto =
+                        fotoUrl.isNotEmpty ? fotoUrl : memberFoto;
+
+                    return SingleChildScrollView(
+                      physics: const BouncingScrollPhysics(),
+                      padding: const EdgeInsets.fromLTRB(16, 12, 16, 28),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.stretch,
+                        children: [
+                          _buildProfileHeader(profile, effectiveFoto),
+                          const SizedBox(height: 16),
+                          _buildInfoCard(profile),
+                          const SizedBox(height: 16),
+                          _buildMenuCard(profile, effectiveFoto),
+                        ],
+                      ),
+                    );
+                  },
                 );
               },
             ),
@@ -173,7 +200,13 @@ class _ProfilePageUserState extends State<ProfilePageUser> {
     );
   }
 
-  Widget _buildProfileHeader(AdminProfile profile) {
+  Widget _buildProfileHeader(AdminProfile profile, String fotoUrl) {
+    const defaultAvatar = CircleAvatar(
+      radius: 46,
+      backgroundColor: Colors.white,
+      backgroundImage: AssetImage('assets/images/logo_iwapi.png'),
+    );
+
     return Container(
       padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 24),
       decoration: BoxDecoration(
@@ -199,7 +232,7 @@ class _ProfilePageUserState extends State<ProfilePageUser> {
               color: Colors.white.withValues(alpha: 0.20),
               borderRadius: BorderRadius.circular(20),
               child: InkWell(
-                onTap: () => _openEditProfile(profile),
+                onTap: () => _openEditProfile(profile, fotoUrl),
                 borderRadius: BorderRadius.circular(20),
                 child: Padding(
                   padding: const EdgeInsets.symmetric(
@@ -242,10 +275,18 @@ class _ProfilePageUserState extends State<ProfilePageUser> {
                 ),
               ],
             ),
-            child: const CircleAvatar(
-              radius: 46,
-              backgroundColor: Colors.white,
-              backgroundImage: AssetImage('assets/images/logo_iwapi.png'),
+            child: ClipOval(
+              child: SizedBox(
+                width: 92,
+                height: 92,
+                child: fotoUrl.trim().isNotEmpty
+                    ? PengurusPhotoImage(
+                        fotoUrl: fotoUrl,
+                        fit: BoxFit.cover,
+                        fallback: defaultAvatar,
+                      )
+                    : defaultAvatar,
+              ),
             ),
           ),
           const SizedBox(height: 14),
@@ -360,7 +401,7 @@ class _ProfilePageUserState extends State<ProfilePageUser> {
     );
   }
 
-  Widget _buildMenuCard(AdminProfile profile) {
+  Widget _buildMenuCard(AdminProfile profile, String fotoUrl) {
     return Container(
       decoration: AppTheme.cardDecoration(),
       child: Column(
@@ -391,7 +432,7 @@ class _ProfilePageUserState extends State<ProfilePageUser> {
               ),
             ),
             subtitle: Text(
-              'Perbarui nama, ranting, email, alamat, dan telepon',
+              'Perbarui foto, nama, ranting, email, alamat, dan telepon',
               style: GoogleFonts.lato(
                 fontSize: 12.5,
                 color: AppTheme.textSecondary,
@@ -401,7 +442,7 @@ class _ProfilePageUserState extends State<ProfilePageUser> {
               Icons.chevron_right_rounded,
               color: AppTheme.textSecondary,
             ),
-            onTap: () => _openEditProfile(profile),
+            onTap: () => _openEditProfile(profile, fotoUrl),
           ),
           const Divider(
             height: 1,

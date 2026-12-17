@@ -142,12 +142,6 @@ class TentangAplikasiView extends StatelessWidget {
                           label: 'Dibuat Oleh',
                           value: 'Farhan Maulana M (50420462)',
                         ),
-                        const Divider(height: 22, color: AppTheme.borderLight),
-                        _creditRow(
-                          icon: Icons.school_outlined,
-                          label: 'Dengan Bimbingan',
-                          value: 'Pak Priyo',
-                        ),
                       ],
                     ),
                   ),

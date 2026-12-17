@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:iwapi_beji/components/Navbar/NavbarAdmin.dart';
 import 'package:iwapi_beji/components/Navbar/NavbarUser.dart';
+import 'package:iwapi_beji/components/app_theme.dart';
 import 'package:iwapi_beji/components/model.dart';
 import 'package:iwapi_beji/firebase_options.dart';
 import 'package:iwapi_beji/pages/Home_Page/Home_pageUser.dart';
@@ -22,15 +23,11 @@ void main() async {
   await Firebase.initializeApp(
     options: DefaultFirebaseOptions.currentPlatform,
   );
-  runApp(MyApp());
+  runApp(const MyApp());
 }
 
 class MyApp extends StatelessWidget {
-  MyApp({Key? key}) : super(key: key);
-  get nama => null;
-  get alamat => null;
-  get jenisUsaha => null;
-  get perizinan => null;
+  const MyApp({super.key});
 
   @override
   Widget build(BuildContext context) {
@@ -38,7 +35,8 @@ class MyApp extends StatelessWidget {
       title: 'Iwapi Ranting Beji',
       debugShowCheckedModeBanner: false,
       theme: ThemeData(
-        primarySwatch: Colors.blue,
+        colorScheme: ColorScheme.fromSeed(seedColor: AppTheme.primaryBlue),
+        scaffoldBackgroundColor: AppTheme.surfaceBg,
         visualDensity: VisualDensity.adaptivePlatformDensity,
       ),
       initialRoute: '/splashscreen',
@@ -52,12 +50,18 @@ class MyApp extends StatelessWidget {
         '/Navbarpageadmin': (context) => NavbarPageAdmin(),
         '/Navbarpageuser': (context) => NavbarPageUser(),
         '/addpage': (context) => AddPage(),
-        '/updatepage': (context) => UpdatePage(
-            pengurus: Pengurus(
-                nama: nama,
-                alamat: alamat,
-                jenisUsaha: jenisUsaha,
-                perizinan: perizinan)),
+        '/updatepage': (context) {
+          final args = ModalRoute.of(context)?.settings.arguments;
+          final pengurus = args is Pengurus
+              ? args
+              : Pengurus(
+                  nama: '',
+                  alamat: '',
+                  jenisUsaha: '',
+                  perizinan: '',
+                );
+          return UpdatePage(pengurus: pengurus);
+        },
         '/tentangpageuser': (context) => TentangPageUser(),
         '/tentangpageadmin': (context) => TentangPageAdmin(),
         '/profilepageadmin': (context) => ProfilePageAdmin(),

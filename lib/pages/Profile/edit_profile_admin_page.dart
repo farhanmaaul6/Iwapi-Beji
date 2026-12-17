@@ -3,6 +3,7 @@ import 'package:firebase_auth/firebase_auth.dart';
 import 'package:flutter/material.dart';
 import 'package:iwapi_beji/components/edit_profile_form.dart';
 import 'package:iwapi_beji/components/model.dart';
+import 'package:iwapi_beji/components/phone_utils.dart';
 
 class EditProfileAdminPage extends StatelessWidget {
   const EditProfileAdminPage({super.key, required this.profile});
@@ -15,12 +16,26 @@ class EditProfileAdminPage extends StatelessWidget {
         .doc('iwapi_beji')
         .set({
       ...updated.toJson(),
+      'teleponNormalized': normalizePhoneNumber(updated.telepon),
       'updatedAt': FieldValue.serverTimestamp(),
     }, SetOptions(merge: true));
 
-    try {
-      await FirebaseAuth.instance.currentUser?.updateDisplayName(updated.nama);
-    } catch (_) {}
+    final user = FirebaseAuth.instance.currentUser;
+    if (user != null) {
+      final authEmail = user.email?.trim() ?? '';
+      if (authEmail.isNotEmpty) {
+        await syncLoginLookups(
+          uid: user.uid,
+          authEmail: authEmail,
+          rawPhone: updated.telepon,
+          previousPhone: profile.telepon,
+          syncEmailLookup: false,
+        );
+      }
+      try {
+        await user.updateDisplayName(updated.nama);
+      } catch (_) {}
+    }
   }
 
   @override

@@ -3,6 +3,7 @@ import 'package:firebase_storage/firebase_storage.dart';
 import 'package:flutter/material.dart';
 import 'package:google_fonts/google_fonts.dart';
 import 'package:iwapi_beji/components/app_theme.dart';
+import 'package:iwapi_beji/components/kas_model.dart';
 import 'package:iwapi_beji/components/model.dart';
 import 'package:iwapi_beji/components/pengurus_directory_view.dart';
 import 'package:iwapi_beji/pages/update_page.dart';
@@ -21,6 +22,7 @@ class _HomePageAdminState extends State<HomePageAdmin> {
           .collection('iwapi')
           .doc(pengurus.id)
           .delete();
+      await KasRepository.deleteMemberLinkedUserData(pengurus.id);
       if (pengurus.fotoUrl != null && pengurus.fotoUrl!.isNotEmpty) {
         try {
           await FirebaseStorage.instance.refFromURL(pengurus.fotoUrl!).delete();

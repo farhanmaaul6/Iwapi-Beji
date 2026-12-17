@@ -1,7 +1,13 @@
+import 'dart:typed_data';
+
+import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/material.dart';
 import 'package:google_fonts/google_fonts.dart';
+import 'package:image_picker/image_picker.dart';
 import 'package:iwapi_beji/components/app_theme.dart';
 import 'package:iwapi_beji/components/model.dart';
+import 'package:iwapi_beji/components/pengurus_photo.dart';
+import 'package:iwapi_beji/components/photo_adjust_dialog.dart';
 
 /// Shared profile edit form body used by both Admin and User profile editors.
 class EditProfileFormPage extends StatefulWidget {
@@ -15,7 +21,10 @@ class EditProfileFormPage extends StatefulWidget {
     required this.alamatLabel,
     required this.successMessage,
     required this.profile,
-    required this.onSave,
+    this.onSave,
+    this.onSaveWithPhoto,
+    this.initialFotoUrl,
+    this.enablePhotoEdit = false,
   });
 
   final String pageTitle;
@@ -26,7 +35,14 @@ class EditProfileFormPage extends StatefulWidget {
   final String alamatLabel;
   final String successMessage;
   final AdminProfile profile;
-  final Future<void> Function(AdminProfile updated) onSave;
+  final String? initialFotoUrl;
+  final bool enablePhotoEdit;
+  final Future<void> Function(AdminProfile updated)? onSave;
+  final Future<void> Function(
+    AdminProfile updated,
+    Uint8List? newPhotoBytes,
+    bool removeExistingPhoto,
+  )? onSaveWithPhoto;
 
   @override
   State<EditProfileFormPage> createState() => _EditProfileFormPageState();
@@ -41,13 +57,17 @@ class _EditProfileFormPageState extends State<EditProfileFormPage> {
   late final TextEditingController _teleponController;
 
   bool _isSaving = false;
+  Uint8List? _selectedPhotoBytes;
+  bool _removeExistingPhoto = false;
 
   @override
   void initState() {
     super.initState();
     _namaController = TextEditingController(text: widget.profile.nama);
     _rantingController = TextEditingController(text: widget.profile.ranting);
-    _emailController = TextEditingController(text: widget.profile.email);
+    _emailController = TextEditingController(
+      text: widget.profile.email.trim() == '-' ? '' : widget.profile.email,
+    );
     _alamatController = TextEditingController(text: widget.profile.alamat);
     _teleponController = TextEditingController(text: widget.profile.telepon);
   }
@@ -76,7 +96,15 @@ class _EditProfileFormPageState extends State<EditProfileFormPage> {
         telepon: _teleponController.text.trim(),
       );
 
-      await widget.onSave(updated);
+      if (widget.onSaveWithPhoto != null) {
+        await widget.onSaveWithPhoto!(
+          updated,
+          _selectedPhotoBytes,
+          _removeExistingPhoto,
+        );
+      } else if (widget.onSave != null) {
+        await widget.onSave!(updated);
+      }
 
       if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
@@ -97,6 +125,221 @@ class _EditProfileFormPageState extends State<EditProfileFormPage> {
     } finally {
       if (mounted) setState(() => _isSaving = false);
     }
+  }
+
+  Future<void> _pickPhoto(ImageSource source) async {
+    try {
+      final picker = ImagePicker();
+      final picked = await picker.pickImage(
+        source: source,
+        maxWidth: 1024,
+        maxHeight: 1024,
+        imageQuality: 85,
+      );
+      if (picked == null) return;
+      final rawBytes = await picked.readAsBytes();
+      if (!mounted) return;
+      final adjusted = await showPhotoAdjustDialog(context, rawBytes);
+      if (adjusted == null || !mounted) return;
+      setState(() {
+        _selectedPhotoBytes = adjusted;
+        _removeExistingPhoto = false;
+      });
+    } catch (e) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text('Gagal memilih foto profil: $e'),
+          backgroundColor: const Color(0xFFDC2626),
+        ),
+      );
+    }
+  }
+
+  void _showPhotoPicker() {
+    if (_isSaving) return;
+    if (kIsWeb) {
+      _pickPhoto(ImageSource.gallery);
+      return;
+    }
+    showModalBottomSheet<void>(
+      context: context,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
+      ),
+      builder: (sheetContext) {
+        return SafeArea(
+          child: Padding(
+            padding: const EdgeInsets.symmetric(vertical: 12),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                ListTile(
+                  leading: const Icon(
+                    Icons.photo_library_outlined,
+                    color: AppTheme.primaryBlue,
+                  ),
+                  title: Text(
+                    'Pilih dari Galeri',
+                    style: GoogleFonts.poppins(fontWeight: FontWeight.w600),
+                  ),
+                  onTap: () {
+                    Navigator.pop(sheetContext);
+                    _pickPhoto(ImageSource.gallery);
+                  },
+                ),
+                ListTile(
+                  leading: const Icon(
+                    Icons.camera_alt_outlined,
+                    color: AppTheme.primaryBlue,
+                  ),
+                  title: Text(
+                    'Ambil dari Kamera',
+                    style: GoogleFonts.poppins(fontWeight: FontWeight.w600),
+                  ),
+                  onTap: () {
+                    Navigator.pop(sheetContext);
+                    _pickPhoto(ImageSource.camera);
+                  },
+                ),
+              ],
+            ),
+          ),
+        );
+      },
+    );
+  }
+
+  Widget _buildPhotoEditorSection() {
+    final existingUrl = _removeExistingPhoto ? null : widget.initialFotoUrl;
+    final hasPhoto = _selectedPhotoBytes != null ||
+        (existingUrl != null && existingUrl.trim().isNotEmpty);
+
+    return Container(
+      padding: const EdgeInsets.all(14),
+      decoration: BoxDecoration(
+        color: const Color(0xFFF8FAFC),
+        borderRadius: BorderRadius.circular(16),
+        border: Border.all(color: AppTheme.borderLight),
+      ),
+      child: Row(
+        children: [
+          GestureDetector(
+            onTap: _showPhotoPicker,
+            child: ClipRRect(
+              borderRadius: BorderRadius.circular(18),
+              child: Container(
+                width: 76,
+                height: 76,
+                color: AppTheme.primaryBlue.withValues(alpha: 0.10),
+                child: _selectedPhotoBytes != null
+                    ? Image.memory(_selectedPhotoBytes!, fit: BoxFit.cover)
+                    : (existingUrl != null && existingUrl.trim().isNotEmpty)
+                        ? PengurusPhotoImage(
+                            fotoUrl: existingUrl,
+                            fit: BoxFit.cover,
+                            fallback: const Icon(
+                              Icons.person_outline_rounded,
+                              size: 32,
+                              color: AppTheme.primaryBlue,
+                            ),
+                          )
+                        : const Icon(
+                            Icons.add_a_photo_outlined,
+                            size: 28,
+                            color: AppTheme.primaryBlue,
+                          ),
+              ),
+            ),
+          ),
+          const SizedBox(width: 14),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  'Foto Profil (1:1)',
+                  style: GoogleFonts.poppins(
+                    fontSize: 13.5,
+                    fontWeight: FontWeight.w600,
+                    color: AppTheme.textPrimary,
+                  ),
+                ),
+                const SizedBox(height: 2),
+                Text(
+                  hasPhoto
+                      ? 'Ukuran & posisi disesuaikan ke bingkai 1:1'
+                      : 'Pilih foto & sesuaikan ukurannya',
+                  style: GoogleFonts.lato(
+                    fontSize: 12,
+                    color: AppTheme.textSecondary,
+                  ),
+                ),
+                const SizedBox(height: 8),
+                Wrap(
+                  spacing: 8,
+                  runSpacing: 6,
+                  children: [
+                    OutlinedButton.icon(
+                      onPressed: _isSaving ? null : _showPhotoPicker,
+                      style: OutlinedButton.styleFrom(
+                        foregroundColor: AppTheme.primaryBlue,
+                        side: BorderSide(
+                          color: AppTheme.primaryBlue.withValues(alpha: 0.35),
+                        ),
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 10,
+                          vertical: 6,
+                        ),
+                        minimumSize: Size.zero,
+                        tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                        shape: RoundedRectangleBorder(
+                          borderRadius: BorderRadius.circular(10),
+                        ),
+                      ),
+                      icon: const Icon(Icons.crop_rounded, size: 15),
+                      label: Text(
+                        hasPhoto ? 'Ganti & Atur' : 'Pilih Foto',
+                        style: GoogleFonts.poppins(
+                          fontSize: 12,
+                          fontWeight: FontWeight.w600,
+                        ),
+                      ),
+                    ),
+                    if (hasPhoto)
+                      TextButton.icon(
+                        onPressed: _isSaving
+                            ? null
+                            : () => setState(() {
+                                  _selectedPhotoBytes = null;
+                                  _removeExistingPhoto = true;
+                                }),
+                        style: TextButton.styleFrom(
+                          foregroundColor: const Color(0xFFDC2626),
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 8,
+                            vertical: 6,
+                          ),
+                          minimumSize: Size.zero,
+                          tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                        ),
+                        icon: const Icon(Icons.delete_outline_rounded, size: 15),
+                        label: Text(
+                          'Hapus',
+                          style: GoogleFonts.poppins(
+                            fontSize: 12,
+                            fontWeight: FontWeight.w600,
+                          ),
+                        ),
+                      ),
+                  ],
+                ),
+              ],
+            ),
+          ),
+        ],
+      ),
+    );
   }
 
   @override
@@ -136,6 +379,10 @@ class _EditProfileFormPageState extends State<EditProfileFormPage> {
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.stretch,
                     children: [
+                      if (widget.enablePhotoEdit) ...[
+                        _buildPhotoEditorSection(),
+                        const SizedBox(height: 18),
+                      ],
                       _buildField(
                         label: widget.namaLabel,
                         hint: widget.namaHint,
@@ -162,14 +409,14 @@ class _EditProfileFormPageState extends State<EditProfileFormPage> {
                       const SizedBox(height: 16),
                       _buildField(
                         label: widget.emailLabel,
-                        hint: 'Contoh: nama@email.com',
+                        hint: 'Contoh: nama@email.com (opsional)',
                         icon: Icons.email_outlined,
                         controller: _emailController,
                         keyboardType: TextInputType.emailAddress,
                         action: TextInputAction.next,
                         validator: (v) {
                           final text = v?.trim() ?? '';
-                          if (text.isEmpty) return 'Email wajib diisi';
+                          if (text.isEmpty) return null;
                           if (!text.contains('@') || !text.contains('.')) {
                             return 'Format email tidak valid';
                           }
